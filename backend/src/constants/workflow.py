@@ -10,6 +10,8 @@ class Role(StrEnum):
 class RunStatus(StrEnum):
     COMPLETED = 'completed'
     FAILED = 'failed'
+    SCORING = 'scoring'
+    SIGNED = 'signed'
 
 
 class Decision(StrEnum):

@@ -20,36 +20,50 @@ def build_revisit_rows(shift_scores, reference):
     if not active:
         return []
 
+    reference_context = build_reference_context(reference)
+    queue = []
+    for rank, rows in enumerate(active, start=1):
+        queue.append(build_revisit_row(rows, reference_context, rank, rows[0]['triage'], rows[0]['score']))
+    return queue
+
+
+def build_reference_context(reference):
+    """拟合组观察范围与近邻归一化尺度，分段送签与全算输出共用同一冻结参考。"""
     bath = np.array([[row[key] for key in BATH_FEATURES] for row in reference])
     q25, q75 = np.quantile(bath, [0.25, 0.75], axis=0)
     scales = np.maximum(q75 - q25, [0.01, 0.1])
     limits = {key: (min(row[key] for row in reference), max(row[key] for row in reference)) for key in FEATURES}
-    queue = []
-    for rank, rows in enumerate(active, start=1):
-        primary = rows[0]
-        bath_reading = [primary[key] for key in BATH_FEATURES]
-        distances = np.sum(((bath - bath_reading) / scales) ** 2, axis=1)
-        closest = [reference[index] for index in np.argsort(distances, kind='stable')[:5]]
-        paired = {key: float(np.median([row[key] for row in closest])) for key in STRIP_FEATURES}
-        route, owner, instruction = instructions(primary, limits)
-        queue.append({
-            'queue_rank': rank,
-            'priority': primary['triage'],
-            'change_id': primary['change_id'],
-            'tank_id': primary['tank_id'],
-            'strip_id': primary['id'],
-            'sampled_at': primary['sampled_at'],
-            'score': primary['score'],
-            'current_hits': sum(row['current_hit'] for row in rows),
-            'strip_count': len(rows),
-            'route': route,
-            'evidence': evidence_text(primary, limits, paired),
-            'reference_strip': closest[0]['id'],
-            'owner': owner,
-            'respond_by': RESPONSE_TIME[primary['triage']],
-            'next_step': instruction,
-        })
-    return queue
+    return {'reference': reference, 'bath': bath, 'scales': scales, 'limits': limits}
+
+
+def build_revisit_row(rows, reference_context, queue_rank, priority, primary_score):
+    """按批内最高分主单生成一张回查单。分段送签时 `priority` 来自上下界判定，口径不变。"""
+    primary = rows[0]
+    reference = reference_context['reference']
+    bath_reading = [primary[key] for key in BATH_FEATURES]
+    distances = np.sum(
+        ((reference_context['bath'] - bath_reading) / reference_context['scales']) ** 2, axis=1
+    )
+    closest = [reference[index] for index in np.argsort(distances, kind='stable')[:5]]
+    paired = {key: float(np.median([row[key] for row in closest])) for key in STRIP_FEATURES}
+    route, owner, instruction = instructions(primary, reference_context['limits'])
+    return {
+        'queue_rank': queue_rank,
+        'priority': priority,
+        'change_id': primary['change_id'],
+        'tank_id': primary['tank_id'],
+        'strip_id': primary['id'],
+        'sampled_at': primary['sampled_at'],
+        'score': primary_score,
+        'current_hits': sum(row['current_hit'] for row in rows),
+        'strip_count': len(rows),
+        'route': route,
+        'evidence': evidence_text(primary, reference_context['limits'], paired),
+        'reference_strip': closest[0]['id'],
+        'owner': owner,
+        'respond_by': RESPONSE_TIME[priority],
+        'next_step': instruction,
+    }
 
 
 def instructions(row, limits):

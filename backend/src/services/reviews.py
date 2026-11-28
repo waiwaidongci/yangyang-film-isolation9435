@@ -15,8 +15,8 @@ def submit(session, run_id, payload, actor):
     run = session.scalar(select(Run).where(Run.id == run_id))
     if not run:
         raise LookupError('找不到运行')
-    if run.status != RunStatus.COMPLETED or session.get(Review, run_id):
-        raise HTTPException(409, '仅可复核一次，且计算必须成功完成')
+    if run.status not in (RunStatus.COMPLETED, RunStatus.SIGNED) or session.get(Review, run_id):
+        raise HTTPException(409, '仅可复核一次，且计算必须成功完成或已有送签批次')
     review = Review(run_id=run_id, reviewer_id=actor.id, decision=payload.decision,
                     note=payload.note, created_at=utc_stamp())
     session.add(review)
